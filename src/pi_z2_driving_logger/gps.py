@@ -13,10 +13,16 @@ import logging
 import os
 import socket
 import threading
+import time
 from dataclasses import dataclass
 from typing import Optional
 
 logger = logging.getLogger(__name__)
+
+# A fix is considered stale (and reported as invalid) if no fresh TPV with a
+# 2D/3D fix has arrived within this many seconds. gpsd emits TPV ~1 Hz, so this
+# catches GPS unplug / signal loss instead of freezing the last known fix.
+DEFAULT_FIX_STALE_SECONDS = 5.0
 
 
 # Conversion: metres/second (gpsd) -> knots (GPSState / Traccar payload)
@@ -68,8 +74,12 @@ class GPSReader:
         self._raw_nmea_path = raw_nmea_path
         self._gpsd_host = gpsd_host or os.environ.get("GPSD_HOST", "127.0.0.1")
         self._gpsd_port = int(gpsd_port or os.environ.get("GPSD_PORT", "2947"))
+        self._stale_s = float(
+            os.environ.get("GPS_FIX_STALE_SECONDS", DEFAULT_FIX_STALE_SECONDS)
+        )
 
         self._state = GPSState()
+        self._last_fix_monotonic: Optional[float] = None
         self._lock = threading.Lock()
         self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
@@ -86,10 +96,18 @@ class GPSReader:
             self._thread.join(timeout=3.0)
 
     def get_state(self) -> GPSState:
-        """Return a snapshot of the current GPS state (thread-safe)."""
+        """Return a snapshot of the current GPS state (thread-safe).
+
+        If no fresh TPV fix has arrived within the staleness window, the fix is
+        reported invalid so callers stop trusting a frozen last-known position.
+        """
         with self._lock:
             import copy
-            return copy.copy(self._state)
+            snapshot = copy.copy(self._state)
+            last = self._last_fix_monotonic
+        if last is None or (time.monotonic() - last) > self._stale_s:
+            snapshot.fix_valid = False
+        return snapshot
 
     def _connect(self):
         """Connect to gpsd and start a JSON watch. Returns socket or None."""
@@ -193,6 +211,8 @@ class GPSReader:
                 mode = report.get("mode", 0)
                 self._state.fix_quality = 1 if mode >= 2 else 0
                 self._state.fix_valid = mode >= 2
+                if mode >= 2:
+                    self._last_fix_monotonic = time.monotonic()
 
                 if "time" in report:
                     self._state.timestamp = report["time"]
