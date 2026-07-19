@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Optional
 from urllib.parse import urlencode
 
@@ -39,6 +40,23 @@ DRIVER_UNIQUE_IDS = {
 def driver_unique_id(driver_state: str) -> Optional[str]:
     """Return the Traccar Driver uniqueId for a driver_state, or None."""
     return DRIVER_UNIQUE_IDS.get(driver_state)
+
+
+def position_timestamp(gps: GPSState) -> int:
+    """Unix seconds for a fix, preferring GPS time over the system clock.
+
+    The Pi has no reliable RTC, so the system clock can be wrong until NTP
+    steps it. gpsd's TPV.time is absolute GPS UTC and is trusted when present;
+    otherwise fall back to the system clock.
+    """
+    ts = gps.timestamp
+    if ts:
+        try:
+            dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+            return int(dt.timestamp())
+        except (ValueError, TypeError):
+            pass
+    return int(time.time())
 
 
 # ---------------------------------------------------------------------------
@@ -104,7 +122,7 @@ def build_position_payload(
         "kind": "position",
         "lat": gps.lat,
         "lon": gps.lon,
-        "timestamp": int(time.time()),
+        "timestamp": position_timestamp(gps),
         "speed": round(speed_kmh, 2),
         "bearing": gps.course or 0.0,
         "altitude": 0.0,
@@ -140,7 +158,7 @@ def build_event_payload(
         "kind": "event",
         "lat": gps.lat,
         "lon": gps.lon,
-        "timestamp": int(time.time()),
+        "timestamp": position_timestamp(gps),
         "speed": round(speed_kmh, 2),
         "bearing": gps.course or 0.0,
         "altitude": 0.0,
