@@ -27,6 +27,20 @@ def estimate_accuracy(hdop: Optional[float]) -> float:
     return hdop * 5.0
 
 
+# Map the internal driver_state (self/other) to a Traccar Driver uniqueId so the
+# driver handover shows up under Traccar's native Drivers feature. Overridable
+# via environment variables.
+DRIVER_UNIQUE_IDS = {
+    "self": os.environ.get("TRACCAR_DRIVER_SELF", "yuiseki"),
+    "other": os.environ.get("TRACCAR_DRIVER_OTHER", "unknown"),
+}
+
+
+def driver_unique_id(driver_state: str) -> Optional[str]:
+    """Return the Traccar Driver uniqueId for a driver_state, or None."""
+    return DRIVER_UNIQUE_IDS.get(driver_state)
+
+
 # ---------------------------------------------------------------------------
 # Configuration
 # ---------------------------------------------------------------------------
@@ -97,6 +111,7 @@ def build_position_payload(
         "accuracy": round(accuracy, 2),
         "hdop": gps.hdop,
         "driver_state": driver_state,
+        "driverUniqueId": driver_unique_id(driver_state),
         "source": "pi_z2_driving_logger",
         "session_id": session_id,
         "fix_quality": gps.fix_quality,
@@ -132,6 +147,7 @@ def build_event_payload(
         "accuracy": round(accuracy, 2),
         "hdop": gps.hdop,
         "driver_state": driver_state,
+        "driverUniqueId": driver_unique_id(driver_state),
         "event_type": event_type,
         "source": source,
         "session_id": session_id,
@@ -159,6 +175,7 @@ def payload_to_url(endpoint: str, device_id: str, payload: dict) -> str:
     for key in (
         "hdop",
         "driver_state",
+        "driverUniqueId",
         "event_type",
         "source",
         "session_id",
